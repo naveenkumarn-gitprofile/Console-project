@@ -1,0 +1,19 @@
+# Compiled build outputs
+target/
+*.class
+*.jar
+*.war
+
+# Eclipse IDE files
+.classpath
+.project
+.settings/
+
+# IntelliJ IDEA & VS Code (good practice if opened elsewhere)
+.idea/
+*.iml
+.vscode/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
