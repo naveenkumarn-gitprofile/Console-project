@@ -37,13 +37,14 @@ public class Main {
 
 			UserService userService = new UserService(userDao);
 			AccountService accountService = new AccountService(accountDao, userDao);
-			TransactionService transactionService = new TransactionService(
-					accountDao, bankTransactionDao, transactionEntryDao, transactionAuditDao);
+			TransactionService transactionService = new TransactionService(accountDao, bankTransactionDao,
+					transactionEntryDao, transactionAuditDao);
 			AuditService auditService = new AuditService(transactionAuditDao);
 
 			UserController userController = new UserController(userService, scanner);
 			AccountController accountController = new AccountController(accountService, scanner);
-			TransactionController transactionController = new TransactionController(transactionService, scanner);
+			TransactionController transactionController = new TransactionController(transactionService, accountService,
+					scanner);
 			AuditController auditController = new AuditController(auditService, scanner);
 
 			// 2. Application Loop & Menu Navigation
@@ -66,7 +67,6 @@ public class Main {
 			System.out.println("Application exited. Goodbye!");
 		}
 	}
-
 
 	private static boolean showMainMenu(Scanner scanner, UserController userController) {
 		System.out.println("\n========================================");
@@ -100,7 +100,7 @@ public class Main {
 		Long userId = currentUser.getUserId();
 
 		System.out.println("\n============== CUSTOMER MENU ==============");
-		System.out.println("Logged in as: " + currentUser.getFullName() + " (ID: " + userId + ")");
+		System.out.println("Logged in as: " + currentUser.getFullName());
 		System.out.println("1. Open bank account");
 		System.out.println("2. View my accounts");
 		System.out.println("3. View account details");
@@ -117,21 +117,19 @@ public class Main {
 		switch (choice) {
 		case "1" -> accountController.openAccount(userId);
 		case "2" -> accountController.getAccountsByUserId(userId);
-		case "3" -> accountController.getAccountByNumber();
+		case "3" -> accountController.getAccountByNumber(userId);
 		case "4" -> transactionController.deposit(userId);
 		case "5" -> transactionController.withdraw(userId);
 		case "6" -> transactionController.transfer(userId);
 		case "7" -> transactionController.getTransactionHistory(userId);
-		case "8" -> transactionController.getAccountStatement();
+		case "8" -> transactionController.getAccountStatement(userId);
 		case "9" -> logout();
 		default -> System.out.println("Invalid choice. Please enter a number between 1 and 9.");
 		}
 	}
 
-
-	private static void showAdminMenu(Scanner scanner, UserController userController,
-			AccountController accountController, TransactionController transactionController,
-			AuditController auditController) {
+	private static void showAdminMenu(Scanner scanner, UserController userController, AccountController accountController,
+			TransactionController transactionController, AuditController auditController) {
 
 		System.out.println("\n================ ADMIN MENU ===============");
 		System.out.println("Logged in as: " + currentUser.getFullName() + " (ADMIN)");

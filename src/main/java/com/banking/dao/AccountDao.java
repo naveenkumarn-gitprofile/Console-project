@@ -187,14 +187,13 @@ public class AccountDao {
 
 		return account;
 	}
-	
+
 	public String getNextAccountNumber(Connection connection) throws SQLException {
 
 		String selectSql = "SELECT next_number FROM account_number_sequence WHERE sequence_name = 'ACCOUNT' FOR UPDATE";
 		String updateSql = "UPDATE account_number_sequence SET next_number = ? WHERE sequence_name = 'ACCOUNT'";
 
-		try (PreparedStatement selectPs = connection.prepareStatement(selectSql);
-				ResultSet rs = selectPs.executeQuery()) {
+		try (PreparedStatement selectPs = connection.prepareStatement(selectSql); ResultSet rs = selectPs.executeQuery()) {
 
 			if (!rs.next()) {
 				throw new SQLException("Sequence 'ACCOUNT' not initialized in account_number_sequence");
@@ -208,6 +207,20 @@ public class AccountDao {
 			}
 
 			return String.valueOf(nextNumber);
+		}
+	}
+
+	public Optional<Account> findByAccountNumberForUpdate(Connection connection, String accountNumber)
+			throws SQLException {
+
+		String sql = "SELECT * FROM accounts WHERE account_number = ? FOR UPDATE";
+
+		try (PreparedStatement ps = connection.prepareStatement(sql)) {
+			ps.setString(1, accountNumber);
+
+			try (ResultSet rs = ps.executeQuery()) {
+				return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
+			}
 		}
 	}
 

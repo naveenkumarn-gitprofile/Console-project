@@ -1,5 +1,7 @@
 package com.banking.controller;
 
+import java.sql.SQLException;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Optional;
 import java.util.Scanner;
@@ -11,17 +13,14 @@ import com.banking.util.ConsoleUtil;
 
 public class AccountController {
 
+	private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
 	private final AccountService accountService;
 	private final Scanner scanner;
 
 	public AccountController(AccountService accountService, Scanner scanner) {
 		this.accountService = accountService;
 		this.scanner = scanner;
-	}
-
-	public void openAccount() {
-		Long userId = ConsoleUtil.readLong(scanner, "Enter user ID: ");
-		openAccount(userId);
 	}
 
 	public void openAccount(Long userId) {
@@ -50,7 +49,7 @@ public class AccountController {
 
 			System.out.println("Account opened successfully!");
 			System.out.println("Generated Account Number: " + createdAccount.getAccountNumber());
-			System.out.println(createdAccount);
+			printAccountDetails(createdAccount);
 
 		} catch (Exception exception) {
 			System.out.println("Unable to open account: " + exception.getMessage());
@@ -75,27 +74,23 @@ public class AccountController {
 		}
 	}
 
-	public void getAccountByNumber() {
+	public void getAccountByNumber(Long userId) {
 
 		try {
-			String accountNumber = ConsoleUtil.readString(scanner, "Enter account number: ");
+			System.out.println("\n----- Account Details -----");
 
-			Optional<Account> account = accountService.getAccountByNumber(accountNumber);
-
-			if (account.isPresent()) {
-				System.out.println(account.get());
-			} else {
-				System.out.println("Account not found.");
+			String accountNumber = selectUserAccount(userId);
+			if (accountNumber == null) {
+				return;
 			}
+
+			Account account = accountService.getAccountByNumber(accountNumber, userId);
+
+			printAccountDetails(account);
 
 		} catch (Exception exception) {
 			System.out.println("Unable to retrieve account: " + exception.getMessage());
 		}
-	}
-
-	public void getAccountsByUserId() {
-		Long userId = ConsoleUtil.readLong(scanner, "Enter user ID: ");
-		getAccountsByUserId(userId);
 	}
 
 	public void getAccountsByUserId(Long userId) {
@@ -108,7 +103,7 @@ public class AccountController {
 				return;
 			}
 
-			accounts.forEach(System.out::println);
+			printAccountTable(accounts);
 
 		} catch (Exception exception) {
 			System.out.println("Unable to retrieve accounts: " + exception.getMessage());
@@ -159,4 +154,59 @@ public class AccountController {
 			System.out.println("Unable to update account status: " + exception.getMessage());
 		}
 	}
+
+	// Reusable helper: auto-selects if 1 account, or lets user pick from a numbered
+	// list
+	private String selectUserAccount(Long userId) throws SQLException {
+
+		List<Account> accounts = accountService.getAccountsByUserId(userId);
+
+		if (accounts.isEmpty()) {
+			System.out.println("No accounts found for your profile. Please open an account first.");
+			return null;
+		}
+
+		if (accounts.size() == 1) {
+			return accounts.get(0).getAccountNumber();
+		}
+
+		System.out.println("Your Accounts:");
+		for (int i = 0; i < accounts.size(); i++) {
+			Account acc = accounts.get(i);
+			System.out.println((i + 1) + ". " + acc.getAccountNumber() + " (" + acc.getAccountType() + ")");
+		}
+
+		int choice = ConsoleUtil.readInt(scanner, "Select account (1-" + accounts.size() + "): ");
+
+		if (choice < 1 || choice > accounts.size()) {
+			throw new IllegalArgumentException("Invalid account selection");
+		}
+
+		return accounts.get(choice - 1).getAccountNumber();
+	}
+
+	private void printAccountDetails(Account account) {
+		String openedDate = account.getCreatedAt() != null ? account.getCreatedAt().format(DATE_TIME_FORMATTER) : "N/A";
+
+		System.out.println("----------------------------------------");
+		System.out.printf("Account Number : %s%n", account.getAccountNumber());
+		System.out.printf("Account Type   : %s%n", account.getAccountType());
+		System.out.printf("Balance        : ₹%,.2f%n", account.getBalance());
+		System.out.printf("Status         : %s%n", account.getStatus());
+		System.out.printf("Opened On      : %s%n", openedDate);
+		System.out.println("----------------------------------------");
+	}
+
+	private void printAccountTable(List<Account> accounts) {
+		System.out.println("---------------------------------------------------------------------");
+		System.out.printf("%-16s | %-10s | %-15s | %-10s%n", "ACCOUNT NUMBER", "TYPE", "BALANCE", "STATUS");
+		System.out.println("---------------------------------------------------------------------");
+
+		for (Account acc : accounts) {
+			System.out.printf("%-16s | %-10s | %15s | %-10s%n", acc.getAccountNumber(), acc.getAccountType(),
+					String.format("%,.2f", acc.getBalance()), acc.getStatus());
+		}
+		System.out.println("---------------------------------------------------------------------");
+	}
+
 }

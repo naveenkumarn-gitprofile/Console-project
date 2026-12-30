@@ -12,8 +12,8 @@ public class User {
 	private String email;
 	private String mobileNumber;
 	private String passwordHash;
-	private UserRole role;
-	private UserStatus status;
+	private UserRole role = UserRole.CUSTOMER;
+	private UserStatus status = UserStatus.ACTIVE;
 	private LocalDateTime createdAt;
 	private LocalDateTime updatedAt;
 

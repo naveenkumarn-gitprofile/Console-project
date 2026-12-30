@@ -1,5 +1,12 @@
 package com.banking.service;
 
+import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
 import com.banking.constants.AccountStatus;
 import com.banking.constants.EntryType;
 import com.banking.constants.TransactionStatus;
@@ -18,13 +25,6 @@ import com.banking.model.TransactionEntry;
 import com.banking.util.DatabaseConnection;
 import com.banking.util.ReferenceNumberUtil;
 
-import java.math.BigDecimal;
-import java.sql.Connection;
-import java.sql.SQLException;
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.Optional;
-
 public class TransactionService {
 
 	private final AccountDao accountDao;
@@ -42,18 +42,21 @@ public class TransactionService {
 	}
 
 	// Deposit money into an account
-	public BankTransaction deposit(Long accountId, Long initiatedBy, BigDecimal amount) throws SQLException {
+	public BankTransaction deposit(String accountNumber, Long initiatedBy, BigDecimal amount) throws SQLException {
 
-		validateTransaction(accountId, initiatedBy, amount);
+		validateTransaction(accountNumber, initiatedBy, amount);
+		String normalizedAccountNumber = accountNumber.trim();
 
 		try (Connection connection = DatabaseConnection.getConnection()) {
 
 			connection.setAutoCommit(false);
 
 			try {
-				Account account = getLockedAccount(connection, accountId);
+				Account account = getLockedAccountByNumber(connection, normalizedAccountNumber);
+				validateAccountOwnership(account, initiatedBy);
 				validateActiveAccount(account);
 
+				Long accountId = account.getAccountId();
 				BigDecimal updatedBalance = account.getBalance().add(amount);
 
 				BankTransaction transaction = createTransaction(initiatedBy, TransactionType.DEPOSIT, amount, "Cash deposit");
@@ -78,19 +81,21 @@ public class TransactionService {
 	}
 
 	// Withdraw money from an account
-	public BankTransaction withdraw(Long accountId, Long initiatedBy, BigDecimal amount) throws SQLException {
+	public BankTransaction withdraw(String accountNumber, Long initiatedBy, BigDecimal amount) throws SQLException {
 
-		validateTransaction(accountId, initiatedBy, amount);
+		validateTransaction(accountNumber, initiatedBy, amount);
+		String normalizedAccountNumber = accountNumber.trim();
 
 		try (Connection connection = DatabaseConnection.getConnection()) {
 
 			connection.setAutoCommit(false);
 
 			try {
-				Account account = getLockedAccount(connection, accountId);
+				Account account = getLockedAccountByNumber(connection, normalizedAccountNumber);
 				validateActiveAccount(account);
 				validateSufficientBalance(account, amount);
 
+				Long accountId = account.getAccountId();
 				BigDecimal updatedBalance = account.getBalance().subtract(amount);
 
 				BankTransaction transaction = createTransaction(initiatedBy, TransactionType.WITHDRAWAL, amount,
@@ -116,16 +121,16 @@ public class TransactionService {
 	}
 
 	// Transfer money between two accounts
-	public BankTransaction transfer(Long sourceAccountId, Long destinationAccountId, Long initiatedBy, BigDecimal amount)
-			throws SQLException {
+	public BankTransaction transfer(String sourceAccountNumber, String destinationAccountNumber, Long initiatedBy,
+			BigDecimal amount) throws SQLException {
 
-		validateTransaction(sourceAccountId, initiatedBy, amount);
+		validateTransaction(sourceAccountNumber, initiatedBy, amount);
+		validateAccountNumber(destinationAccountNumber, "Invalid destination account number");
 
-		if (destinationAccountId == null || destinationAccountId <= 0) {
-			throw new InvalidTransactionException("Invalid destination account ID");
-		}
+		String normalizedSource = sourceAccountNumber.trim();
+		String normalizedDestination = destinationAccountNumber.trim();
 
-		if (sourceAccountId.equals(destinationAccountId)) {
+		if (normalizedSource.equals(normalizedDestination)) {
 			throw new InvalidTransactionException("Source and destination accounts cannot be the same");
 		}
 
@@ -134,23 +139,26 @@ public class TransactionService {
 			connection.setAutoCommit(false);
 
 			try {
-				// Lock accounts in ID order to reduce deadlock risk.
-				Long firstId = Math.min(sourceAccountId, destinationAccountId);
-				Long secondId = Math.max(sourceAccountId, destinationAccountId);
+				// Lock accounts in deterministic lexicographical order to prevent deadlocks
+				boolean sourceFirst = normalizedSource.compareTo(normalizedDestination) < 0;
+				String firstNumber = sourceFirst ? normalizedSource : normalizedDestination;
+				String secondNumber = sourceFirst ? normalizedDestination : normalizedSource;
 
-				Account firstAccount = getLockedAccount(connection, firstId);
-				Account secondAccount = getLockedAccount(connection, secondId);
+				Account firstAccount = getLockedAccountByNumber(connection, firstNumber);
+				Account secondAccount = getLockedAccountByNumber(connection, secondNumber);
 
-				Account sourceAccount = sourceAccountId.equals(firstId) ? firstAccount : secondAccount;
+				Account sourceAccount = sourceFirst ? firstAccount : secondAccount;
+				Account destinationAccount = sourceFirst ? secondAccount : firstAccount;
 
-				Account destinationAccount = destinationAccountId.equals(firstId) ? firstAccount : secondAccount;
-
+				validateAccountOwnership(sourceAccount, initiatedBy);
 				validateActiveAccount(sourceAccount);
 				validateActiveAccount(destinationAccount);
 				validateSufficientBalance(sourceAccount, amount);
 
-				BigDecimal sourceBalance = sourceAccount.getBalance().subtract(amount);
+				Long sourceAccountId = sourceAccount.getAccountId();
+				Long destinationAccountId = destinationAccount.getAccountId();
 
+				BigDecimal sourceBalance = sourceAccount.getBalance().subtract(amount);
 				BigDecimal destinationBalance = destinationAccount.getBalance().add(amount);
 
 				BankTransaction transaction = createTransaction(initiatedBy, TransactionType.TRANSFER, amount, "Fund transfer");
@@ -158,13 +166,12 @@ public class TransactionService {
 				transaction = bankTransactionDao.save(connection, transaction);
 
 				accountDao.updateBalance(connection, sourceAccountId, sourceBalance);
-
 				accountDao.updateBalance(connection, destinationAccountId, destinationBalance);
 
-				// Debit entry for source account.
+				// Debit entry for source account
 				saveEntry(connection, transaction.getTransactionId(), sourceAccountId, EntryType.DEBIT, amount);
 
-				// Credit entry for destination account.
+				// Credit entry for destination account
 				saveEntry(connection, transaction.getTransactionId(), destinationAccountId, EntryType.CREDIT, amount);
 
 				completeTransaction(connection, transaction, initiatedBy);
@@ -180,11 +187,82 @@ public class TransactionService {
 		}
 	}
 
-	private Account getLockedAccount(Connection connection, Long accountId) throws SQLException {
+	// Retrieve all transactions for a specific account
+	public List<BankTransaction> getAccountTransactionHistory(String accountNumber, Long userId) throws SQLException {
 
-		Optional<Account> optionalAccount = accountDao.findByIdForUpdate(connection, accountId);
+		validateUserId(userId);
+		Account account = getExistingAccountByNumber(accountNumber);
+		validateAccountOwnership(account, userId);
 
-		return optionalAccount.orElseThrow(() -> new AccountNotFoundException("Account not found: " + accountId));
+		return bankTransactionDao.findByAccountId(account.getAccountId());
+	}
+
+	// Retrieve account transactions within a date range (for account statements)
+	public List<BankTransaction> getAccountTransactionHistory(String accountNumber, Long userId, LocalDateTime from,
+			LocalDateTime to) throws SQLException {
+
+		validateUserId(userId);
+
+		if (from == null || to == null || from.isAfter(to)) {
+			throw new InvalidTransactionException("Invalid date range for account statement");
+		}
+
+		Account account = getExistingAccountByNumber(accountNumber);
+		validateAccountOwnership(account, userId);
+
+		return bankTransactionDao.findByAccountIdAndDateRange(account.getAccountId(), from, to);
+	}
+
+	// Retrieve transaction details using reference number
+	public Optional<BankTransaction> getTransactionByReferenceNumber(String referenceNumber) throws SQLException {
+
+		if (referenceNumber == null || referenceNumber.isBlank()) {
+			throw new InvalidTransactionException("Reference number is required");
+		}
+
+		return bankTransactionDao.findByReferenceNumber(referenceNumber.trim());
+	}
+
+	// Retrieve all transactions initiated by a user
+	public List<BankTransaction> getTransactionHistory(Long userId) throws SQLException {
+
+		validateUserId(userId);
+		return bankTransactionDao.findByInitiatedBy(userId);
+	}
+
+	// Retrieve ledger entries for a specific transaction
+	public List<TransactionEntry> getTransactionEntries(Long transactionId) throws SQLException {
+
+		if (transactionId == null || transactionId <= 0) {
+			throw new InvalidTransactionException("Invalid transaction ID");
+		}
+
+		return transactionEntryDao.findByTransactionId(transactionId);
+	}
+
+	// --- Private Helper Methods ---
+
+	private Account getExistingAccountByNumber(String accountNumber) throws SQLException {
+
+		validateAccountNumber(accountNumber, "Invalid account number");
+		String normalized = accountNumber.trim();
+
+		return accountDao.findByAccountNumber(normalized)
+				.orElseThrow(() -> new AccountNotFoundException("Account not found: " + normalized));
+	}
+
+	private Account getLockedAccountByNumber(Connection connection, String accountNumber) throws SQLException {
+
+		Optional<Account> optionalAccount = accountDao.findByAccountNumberForUpdate(connection, accountNumber);
+
+		return optionalAccount.orElseThrow(() -> new AccountNotFoundException("Account not found: " + accountNumber));
+	}
+
+	private void validateAccountNumber(String accountNumber, String errorMessage) {
+
+		if (accountNumber == null || accountNumber.isBlank()) {
+			throw new InvalidTransactionException(errorMessage);
+		}
 	}
 
 	private void validateActiveAccount(Account account) {
@@ -201,16 +279,9 @@ public class TransactionService {
 		}
 	}
 
-	private void validateTransaction(Long accountId, Long initiatedBy, BigDecimal amount) {
-
-		if (accountId == null || accountId <= 0) {
-			throw new InvalidTransactionException("Invalid account ID");
-		}
-
-		if (initiatedBy == null || initiatedBy <= 0) {
-			throw new InvalidTransactionException("Invalid initiating user ID");
-		}
-
+	private void validateTransaction(String accountNumber, Long initiatedBy, BigDecimal amount) {
+		validateAccountNumber(accountNumber, "Invalid account number");
+		validateUserId(initiatedBy);
 		if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
 			throw new InvalidTransactionException("Transaction amount must be greater than zero");
 		}
@@ -218,111 +289,50 @@ public class TransactionService {
 
 	private BankTransaction createTransaction(Long initiatedBy, TransactionType transactionType, BigDecimal amount,
 			String description) {
-
 		BankTransaction transaction = new BankTransaction();
-
 		transaction.setInitiatedBy(initiatedBy);
 		transaction.setReferenceNumber(ReferenceNumberUtil.generateTransactionReference());
 		transaction.setTransactionType(transactionType);
 		transaction.setAmount(amount);
 		transaction.setStatus(TransactionStatus.PENDING);
 		transaction.setDescription(description);
-
 		return transaction;
 	}
 
 	private void saveEntry(Connection connection, Long transactionId, Long accountId, EntryType entryType,
 			BigDecimal amount) throws SQLException {
-
 		TransactionEntry entry = new TransactionEntry();
-
 		entry.setTransactionId(transactionId);
 		entry.setAccountId(accountId);
 		entry.setEntryType(entryType);
 		entry.setAmount(amount);
-
 		transactionEntryDao.save(connection, entry);
 	}
 
 	private void completeTransaction(Connection connection, BankTransaction transaction, Long initiatedBy)
 			throws SQLException {
-
 		bankTransactionDao.updateStatus(connection, transaction.getTransactionId(), TransactionStatus.SUCCESS);
-
 		transaction.setStatus(TransactionStatus.SUCCESS);
-
 		TransactionAudit audit = new TransactionAudit();
-
 		audit.setTransactionId(transaction.getTransactionId());
 		audit.setAction("TRANSACTION_COMPLETED");
 		audit.setOldStatus(TransactionStatus.PENDING.name());
 		audit.setNewStatus(TransactionStatus.SUCCESS.name());
 		audit.setChangedBy(initiatedBy);
 		audit.setRemarks("Transaction completed successfully");
-
 		transactionAuditDao.save(connection, audit);
 	}
-	
-	// Retrieve transaction details using reference number
-	public Optional<BankTransaction> getTransactionByReferenceNumber(String referenceNumber) throws SQLException {
 
-		if (referenceNumber == null || referenceNumber.isBlank()) {
-			throw new InvalidTransactionException("Reference number is required");
+	private void validateAccountOwnership(Account account, Long userId) {
+		if (!account.getUserId().equals(userId)) {
+			throw new InvalidTransactionException("Unauthorized: Account does not belong to the logged-in user");
 		}
-
-		return bankTransactionDao.findByReferenceNumber(referenceNumber.trim());
 	}
 
-	// Retrieve all transactions initiated by a user
-	public List<BankTransaction> getTransactionHistory(Long userId) throws SQLException {
-
+	private void validateUserId(Long userId) {
 		if (userId == null || userId <= 0) {
 			throw new InvalidTransactionException("Invalid user ID");
 		}
-
-		return bankTransactionDao.findByInitiatedBy(userId);
 	}
 
-	// Retrieve all transactions for a specific account
-	public List<BankTransaction> getAccountTransactionHistory(Long accountId) throws SQLException {
-
-		if (accountId == null || accountId <= 0) {
-			throw new InvalidTransactionException("Invalid account ID");
-		}
-
-		if (accountDao.findById(accountId).isEmpty()) {
-			throw new AccountNotFoundException("Account not found: " + accountId);
-		}
-
-		return bankTransactionDao.findByAccountId(accountId);
-	}
-
-	// Retrieve account transactions within a date range (for account statements)
-	public List<BankTransaction> getAccountTransactionHistory(Long accountId, LocalDateTime from, LocalDateTime to)
-			throws SQLException {
-
-		if (accountId == null || accountId <= 0) {
-			throw new InvalidTransactionException("Invalid account ID");
-		}
-
-		if (from == null || to == null || from.isAfter(to)) {
-			throw new InvalidTransactionException("Invalid date range for account statement");
-		}
-
-		if (accountDao.findById(accountId).isEmpty()) {
-			throw new AccountNotFoundException("Account not found: " + accountId);
-		}
-
-		return bankTransactionDao.findByAccountIdAndDateRange(accountId, from, to);
-	}
-
-	// Retrieve ledger entries for a specific transaction
-	public List<TransactionEntry> getTransactionEntries(Long transactionId) throws SQLException {
-
-		if (transactionId == null || transactionId <= 0) {
-			throw new InvalidTransactionException("Invalid transaction ID");
-		}
-
-		return transactionEntryDao.findByTransactionId(transactionId);
-	}
 }

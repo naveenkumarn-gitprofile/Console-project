@@ -12,6 +12,8 @@ import java.util.Optional;
 
 public class UserService {
 
+	private static final String EMAIL_REGEX = "^[A-Za-z0-9+_.-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$";
+
 	private final UserDao userDao;
 
 	public UserService(UserDao userDao) {
@@ -83,8 +85,7 @@ public class UserService {
 			throw new IllegalArgumentException("Invalid user ID");
 		}
 
-		return userDao.findById(userId)
-				.orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
+		return userDao.findById(userId).orElseThrow(() -> new UserNotFoundException("User not found with ID: " + userId));
 	}
 
 	// Retrieve user using email
@@ -116,7 +117,7 @@ public class UserService {
 			throw new IllegalArgumentException("Email is required");
 		}
 
-		if (!user.getEmail().trim().matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+$")) {
+		if (!user.getEmail().trim().matches(EMAIL_REGEX)) {
 			throw new IllegalArgumentException("Invalid email address");
 		}
 

@@ -76,21 +76,28 @@ public class AccountService {
 	}
 
 	// Retrieve account using account number
-	public Optional<Account> getAccountByNumber(String accountNumber) throws SQLException {
+	public Account getAccountByNumber(String accountNumber, Long userId) throws SQLException {
 
 		if (accountNumber == null || accountNumber.isBlank()) {
-			throw new IllegalArgumentException("Account number is required");
+			throw new IllegalArgumentException("Invalid account number");
 		}
 
-		return accountDao.findByAccountNumber(accountNumber.trim());
+		validateUserId(userId);
+
+		Account account = accountDao.findByAccountNumber(accountNumber.trim())
+				.orElseThrow(() -> new AccountNotFoundException("Account not found: " + accountNumber));
+
+		if (!account.getUserId().equals(userId)) {
+			throw new IllegalArgumentException("Unauthorized: Account does not belong to the logged-in user");
+		}
+
+		return account;
 	}
 
 	// Retrieve all accounts belonging to a customer
 	public List<Account> getAccountsByUserId(Long userId) throws SQLException {
 
-		if (userId == null || userId <= 0) {
-			throw new IllegalArgumentException("Invalid user ID");
-		}
+		validateUserId(userId);
 
 		Optional<User> user = userDao.findById(userId);
 
@@ -158,4 +165,21 @@ public class AccountService {
 			throw new IllegalArgumentException("Account type is required");
 		}
 	}
+
+	private void validateUserId(Long userId) {
+		if (userId == null || userId <= 0) {
+			throw new IllegalArgumentException("Invalid user ID");
+		}
+	}
+
+	// For Admin lookup by account number (no user ownership restriction)
+	public Optional<Account> getAccountByNumber(String accountNumber) throws SQLException {
+
+		if (accountNumber == null || accountNumber.isBlank()) {
+			throw new IllegalArgumentException("Invalid account number");
+		}
+
+		return accountDao.findByAccountNumber(accountNumber.trim());
+	}
+
 }
