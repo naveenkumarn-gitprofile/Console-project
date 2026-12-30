@@ -1,3 +1,4 @@
+
 package com.banking.dao;
 
 import com.banking.constants.UserRole;
@@ -12,110 +13,139 @@ import java.util.Optional;
 
 public class UserDao {
 
-	public User save(User user) throws SQLException {
-		try (Connection connection = DatabaseConnection.getConnection()) {
-			return save(connection, user);
-		}
-	}
+    // Save user
+    public User save(User user) throws SQLException {
 
-	public User save(Connection connection, User user) throws SQLException {
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            return save(connection, user);
+        }
+    }
 
-		String sql = "INSERT INTO users (full_name, email, mobile_number, password_hash, role, status) VALUES (?, ?, ?, ?, ?, ?)";
+    // Save user using existing connection
+    public User save(Connection connection, User user) throws SQLException {
 
-		try (PreparedStatement ps = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+        String sql = "INSERT INTO users "
+                + "(full_name, email, mobile_number, password_hash, role, status) "
+                + "VALUES (?, ?, ?, ?, ?, ?)";
 
-			ps.setString(1, user.getFullName());
-			ps.setString(2, user.getEmail());
-			ps.setString(3, user.getMobileNumber());
-			ps.setString(4, user.getPasswordHash());
-			ps.setString(5, user.getRole().name());
-			ps.setString(6, user.getStatus().name());
+        try (PreparedStatement ps = connection.prepareStatement(
+                sql, Statement.RETURN_GENERATED_KEYS)) {
 
-			ps.executeUpdate();
+            ps.setString(1, user.getFullName());
+            ps.setString(2, user.getEmail());
+            ps.setString(3, user.getMobileNumber());
+            ps.setString(4, user.getPasswordHash());
+            ps.setString(5, user.getRole().name());
+            ps.setString(6, user.getStatus().name());
 
-			try (ResultSet rs = ps.getGeneratedKeys()) {
-				if (rs.next()) {
-					user.setUserId(rs.getLong(1));
-				} else {
-					throw new SQLException("Failed to retrieve generated user ID");
-				}
-			}
-		}
+            ps.executeUpdate();
 
-		return findById(connection, user.getUserId())
-				.orElseThrow(() -> new SQLException("Saved user could not be retrieved"));
-	}
+            try (ResultSet rs = ps.getGeneratedKeys()) {
 
-	public Optional<User> findById(Long userId) throws SQLException {
-		try (Connection connection = DatabaseConnection.getConnection()) {
-			return findById(connection, userId);
-		}
-	}
+                if (rs.next()) {
+                    user.setUserId(rs.getLong(1));
+                } else {
+                    throw new SQLException(
+                            "Failed to retrieve generated user ID");
+                }
+            }
+        }
 
-	private Optional<User> findById(Connection connection, Long userId) throws SQLException {
+        return findById(connection, user.getUserId())
+                .orElseThrow(() ->
+                        new SQLException("Saved user could not be retrieved"));
+    }
 
-		String sql = "SELECT * FROM users WHERE user_id = ?";
+    // Find user by ID
+    public Optional<User> findById(Long userId) throws SQLException {
 
-		try (PreparedStatement ps = connection.prepareStatement(sql)) {
-			ps.setLong(1, userId);
+        try (Connection connection = DatabaseConnection.getConnection()) {
+            return findById(connection, userId);
+        }
+    }
 
-			try (ResultSet rs = ps.executeQuery()) {
-				return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
-			}
-		}
-	}
+    private Optional<User> findById(
+            Connection connection, Long userId) throws SQLException {
 
-	public Optional<User> findByEmail(String email) throws SQLException {
+        String sql = "SELECT * FROM users WHERE user_id = ?";
 
-		String sql = "SELECT * FROM users WHERE email = ?";
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
 
-		try (Connection connection = DatabaseConnection.getConnection();
-				PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setLong(1, userId);
 
-			ps.setString(1, email);
+            try (ResultSet rs = ps.executeQuery()) {
 
-			try (ResultSet rs = ps.executeQuery()) {
-				return rs.next() ? Optional.of(mapRow(rs)) : Optional.empty();
-			}
-		}
-	}
+                return rs.next()
+                        ? Optional.of(mapRow(rs))
+                        : Optional.empty();
+            }
+        }
+    }
 
-	public List<User> findAll() throws SQLException {
+    // Find user by email
+    public Optional<User> findByEmail(String email) throws SQLException {
 
-		String sql = "SELECT * FROM users";
+        String sql = "SELECT * FROM users WHERE email = ?";
 
-		List<User> users = new ArrayList<>();
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql)) {
 
-		try (Connection connection = DatabaseConnection.getConnection();
-				PreparedStatement ps = connection.prepareStatement(sql);
-				ResultSet rs = ps.executeQuery()) {
+            ps.setString(1, email);
 
-			while (rs.next()) {
-				users.add(mapRow(rs));
-			}
-		}
+            try (ResultSet rs = ps.executeQuery()) {
 
-		return users;
-	}
+                return rs.next()
+                        ? Optional.of(mapRow(rs))
+                        : Optional.empty();
+            }
+        }
+    }
 
-	private User mapRow(ResultSet rs) throws SQLException {
+    // Find all users
+    public List<User> findAll() throws SQLException {
 
-		User user = new User();
+        String sql = "SELECT * FROM users";
 
-		user.setUserId(rs.getLong("user_id"));
-		user.setFullName(rs.getString("full_name"));
-		user.setEmail(rs.getString("email"));
-		user.setMobileNumber(rs.getString("mobile_number"));
-		user.setPasswordHash(rs.getString("password_hash"));
-		user.setRole(UserRole.valueOf(rs.getString("role")));
-		user.setStatus(UserStatus.valueOf(rs.getString("status")));
+        List<User> users = new ArrayList<>();
 
-		Timestamp createdAt = rs.getTimestamp("created_at");
-		Timestamp updatedAt = rs.getTimestamp("updated_at");
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement ps = connection.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
 
-		user.setCreatedAt(createdAt != null ? createdAt.toLocalDateTime() : null);
-		user.setUpdatedAt(updatedAt != null ? updatedAt.toLocalDateTime() : null);
+            while (rs.next()) {
+                users.add(mapRow(rs));
+            }
+        }
 
-		return user;
-	}
+        return users;
+    }
+
+    // Convert ResultSet into User object
+    private User mapRow(ResultSet rs) throws SQLException {
+
+        User user = new User();
+
+        user.setUserId(rs.getLong("user_id"));
+        user.setFullName(rs.getString("full_name"));
+        user.setEmail(rs.getString("email"));
+        user.setMobileNumber(rs.getString("mobile_number"));
+        user.setPasswordHash(rs.getString("password_hash"));
+
+        user.setRole(
+                UserRole.valueOf(rs.getString("role")));
+
+        user.setStatus(
+                UserStatus.valueOf(rs.getString("status")));
+
+        Timestamp createdAt = rs.getTimestamp("created_at");
+        Timestamp updatedAt = rs.getTimestamp("updated_at");
+
+        user.setCreatedAt(
+                createdAt != null ? createdAt.toLocalDateTime() : null);
+
+        user.setUpdatedAt(
+                updatedAt != null ? updatedAt.toLocalDateTime() : null);
+
+        return user;
+    }
 }
